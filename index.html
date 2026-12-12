@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#171d27"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json"><title>Побег от бабки</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#151b23;color:white;font-family:Arial,sans-serif;touch-action:none}
+canvas{display:block;width:100%;height:100%}#hud{position:fixed;top:10px;left:10px;background:#101923d9;padding:10px 13px;border-radius:12px;line-height:1.6;font-size:14px;z-index:2}
+#tip{position:fixed;top:10px;right:10px;background:#101923d9;padding:9px;border-radius:10px;font-size:12px;z-index:2}
+#stick{position:fixed;bottom:20px;left:20px;width:126px;height:126px;border-radius:50%;background:#ffffff24;border:2px solid #ffffff66;z-index:3;touch-action:none}
+#nub{position:absolute;left:38px;top:38px;width:46px;height:46px;border-radius:50%;background:#ffffffa8}
+#look{position:fixed;bottom:0;right:0;width:58%;height:55%;z-index:1}
+#act{position:fixed;bottom:35px;right:24px;width:76px;height:76px;border:0;border-radius:50%;background:#ffd166;color:#251b08;font-weight:bold;font-size:15px;z-index:4}
+#overlay,#punish{position:fixed;inset:0;background:#080d13ed;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;z-index:10}
+.panel{max-width:520px;background:#202a38;border:1px solid #ffffff35;border-radius:20px;padding:24px;box-shadow:0 20px 70px #0009}
+button{border:0;border-radius:12px;padding:13px 22px;background:#ffd166;color:#251b08;font-weight:bold;font-size:17px}
+#punish{display:none}#floor{height:180px;background:repeating-linear-gradient(45deg,#a8b8bd 0 30px,#93a7ae 30px 60px);border:7px solid #66777c;border-radius:12px;position:relative;margin:15px 0;overflow:hidden}
+.stain{position:absolute;width:34px;height:24px;border-radius:50%;background:#75513c}
+#msg{position:fixed;top:22%;left:50%;transform:translateX(-50%);background:#161c25eF;color:#ffe9b0;padding:12px 17px;border-radius:12px;display:none;z-index:5;text-align:center;width:max-content;max-width:85%}
+.small{font-size:13px;opacity:.8}
+</style>
+</head><body>
+<div id="hud">🗝️ Ключи: <b id="count">0 / 10</b><br>🚪 Выход: закрыт<br>🥧 Бабушка: ищет тебя</div>
+<div id="tip">Левый круг: ходьба<br>Правая часть: осмотр<br>Кнопка: действие</div>
+<div id="msg"></div><div id="look"></div><div id="stick"><div id="nub"></div></div><button id="act">ДЕЙСТВИЕ</button>
+<div id="overlay"><div class="panel"><h1>🥧 Побег от бабки</h1><p>Найди 10 ключей, открой дверь и выберись из дома! Бабушка с пирожком охотится за тобой.</p><p>Если она поймает тебя, вымой все пятна на полу. Затем продолжишь с того же места.</p><p class="small">Игра использует интернет для загрузки 3D-графики при первом запуске.</p><button id="start">Начать игру</button></div></div>
+<div id="punish"><div class="panel"><h2>🧽 Бабушка поймала тебя!</h2><p>«Сначала полы вымой, а потом гуляй!»</p><p>Нажимай на пятна, чтобы отмыть пол.</p><div id="floor"></div><b id="prog">Осталось пятен: 8</b><br><br><button id="resume" style="display:none">Продолжить</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script>
+(()=> {
+const $=s=>document.querySelector(s);let scene,camera,renderer,player,granny,door,items=[],walls=[],yaw=0,pitch=0,move={x:0,y:0},started=false,paused=false,won=false,cleaned=0,last=0,cool=0;
+let audio;
+function beep(f=440,d=.13){try{audio ||= new (window.AudioContext||window.webkitAudioContext)();let o=audio.createOscillator(),g=audio.createGain();o.frequency.value=f;g.gain.value=.045;o.connect(g);g.connect(audio.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);o.stop(audio.currentTime+d)}catch(e){}}
+function talk(t){$('#msg').textContent=t;$('#msg').style.display='block';clearTimeout(talk.t);talk.t=setTimeout(()=>$('#msg').style.display='none',2300);if('speechSynthesis'in window){speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(t);u.lang='ru-RU';speechSynthesis.speak(u)}}
+const mat=c=>new THREE.MeshStandardMaterial({color:c,roughness:.9});
+function wall(x,z,w,d){let m=new THREE.Mesh(new THREE.BoxGeometry(w,3,d),mat(0x59636e));m.position.set(x,1.5,z);scene.add(m);walls.push({x,z,w,d})}
+function blocked(x,z){return Math.abs(x)>18||Math.abs(z)>18||walls.some(w=>Math.abs(x-w.x)<w.w/2+.35&&Math.abs(z-w.z)<w.d/2+.35)}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x9bb0b5);scene.fog=new THREE.Fog(0x9bb0b5,18,48);
+ camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.1,100);camera.rotation.order='YXZ';
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.shadowMap.enabled=true;document.body.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xdcecff,0x44402f,2));let light=new THREE.DirectionalLight(0xffe6bd,2);light.position.set(-8,18,8);scene.add(light);
+ let floor=new THREE.Mesh(new THREE.PlaneGeometry(40,40),mat(0x68765d));floor.rotation.x=-Math.PI/2;scene.add(floor);
+ wall(0,-19,40,1);wall(0,19,40,1);wall(-19,0,1,38);wall(19,0,1,38);
+ wall(-7,-12,1,10);wall(-2,-7,9,1);wall(8,-11,1,9);wall(4,-2,10,1);wall(-10,1,1,12);wall(-5,7,10,1);wall(10,6,1,10);wall(4,12,10,1);wall(-1,15,1,6);wall(-14,-4,7,1);wall(14,-2,7,1);
+ player=new THREE.Group();scene.add(player);player.position.set(0,0,13);player.add(camera);camera.position.y=1.6;
+ granny=new THREE.Group();scene.add(granny);granny.position.set(-13,0,-13);
+ let body=new THREE.Mesh(new THREE.CylinderGeometry(.48,.62,1.25,12),mat(0x76518b));body.position.y=.8;granny.add(body);
+ let head=new THREE.Mesh(new THREE.SphereGeometry(.38,16,12),mat(0xf0c7a2));head.position.y=1.65;granny.add(head);
+ let hair=new THREE.Mesh(new THREE.SphereGeometry(.42,12,8),mat(0xd8d4c9));hair.position.y=1.9;granny.add(hair);
+ let pie=new THREE.Mesh(new THREE.TorusGeometry(.22,.08,8,16),mat(0xc8873c));pie.position.set(.5,1.15,-.1);granny.add(pie);
+ door=new THREE.Group();scene.add(door);door.position.set(0,0,-18.2);let d=new THREE.Mesh(new THREE.BoxGeometry(2.2,3,.25),mat(0x5a321d));d.position.y=1.5;door.add(d);
+ [[-15,-14],[-4,-15],[13,-15],[14,-7],[1,-3],[-15,5],[-5,12],[14,14],[5,4],[-14,-1]].forEach(p=>{let g=new THREE.Group(),r=new THREE.Mesh(new THREE.TorusGeometry(.24,.06,8,16),mat(0xffd34e));r.rotation.x=Math.PI/2;g.add(r);let s=new THREE.Mesh(new THREE.BoxGeometry(.08,.08,.5),mat(0xffd34e));s.position.z=.3;g.add(s);g.position.set(p[0],.85,p[1]);scene.add(g);items.push(g)});
+}
+function caught(){paused=true;beep(170,.35);talk('Попался! А ну-ка, полы мыть!');$('#punish').style.display='flex';let f=$('#floor');f.innerHTML='';cleaned=0;for(let i=0;i<8;i++){let s=document.createElement('div');s.className='stain';s.style.left=(8+Math.random()*80)+'%';s.style.top=(8+Math.random()*75)+'%';s.onclick=()=>{if(s.dataset.done)return;s.dataset.done='1';s.style.opacity=0;cleaned++;beep(500);$('#prog').textContent='Отмыто: '+cleaned+' / 8';if(cleaned===8){$('#resume').style.display='inline-block';talk('Чисто! Возвращайся к поискам.')}};f.appendChild(s)}$('#prog').textContent='Отмыто: 0 / 8';$('#resume').style.display='none'}
+function update(dt){
+ if(!started||paused||won)return;
+ let f=move.y,s=move.x,dx=(Math.sin(yaw)*f+Math.cos(yaw)*s)*4.7*dt,dz=(Math.cos(yaw)*f-Math.sin(yaw)*s)*4.7*dt;
+ if(!blocked(player.position.x+dx,player.position.z))player.position.x+=dx;if(!blocked(player.position.x,player.position.z+dz))player.position.z+=dz;
+ let vx=player.position.x-granny.position.x,vz=player.position.z-granny.position.z,dist=Math.hypot(vx,vz);if(dist>.01){let step=2.05*dt,nx=granny.position.x+vx/dist*step,nz=granny.position.z+vz/dist*step;if(!blocked(nx,granny.position.z))granny.position.x=nx;else if(!blocked(granny.position.x,nz))granny.position.z=nz;else if(!blocked(granny.position.x-vz/dist*step,granny.position.z+vx/dist*step)){granny.position.x-=vz/dist*step;granny.position.z+=vx/dist*step}}
+ granny.lookAt(player.position.x,0,player.position.z);
+ items.forEach(k=>{if(!k.visible)return;k.rotation.y+=dt*1.5;k.position.y=.85+Math.sin(performance.now()*.003)*.1;if(Math.hypot(k.position.x-player.position.x,k.position.z-player.position.z)<1){k.visible=false;beep(850);talk('Ключ найден!');}});
+ let count=10-items.filter(k=>k.visible).length;$('#count').textContent=count+' / 10';$('#hud').innerHTML='🗝️ Ключи: <b>'+count+' / 10</b><br>🚪 Выход: '+(count===10?'открыт':'закрыт')+'<br>🥧 Бабушка: '+(dist<6?'совсем близко!':'ищет тебя');
+ if(Math.hypot(player.position.x-door.position.x,player.position.z-door.position.z)<2){if(count===10){won=true;$('#overlay').style.display='flex';$('#overlay').innerHTML='<div class="panel"><h1>🏆 ПОБЕДА!</h1><p>Ты собрал все 10 ключей и выбрался!</p><button onclick="location.reload()">Играть ещё</button></div>';talk('Ты победил!')}else if(!update.doorMsg){update.doorMsg=true;talk('Дверь заперта. Нужны все десять ключей!')}}
+ else update.doorMsg=false;
+ if(dist<1.1&&cool<=0){caught();cool=3}cool=Math.max(0,cool-dt);
+}
+function loop(t){requestAnimationFrame(loop);let dt=Math.min((t-last)/1000,.05)||0;last=t;update(dt);if(renderer)renderer.render(scene,camera)}
+$('#start').onclick=()=>{try{init();started=true;$('#overlay').style.display='none';talk('Найди десять ключей. Бабушка уже ищет тебя!');requestAnimationFrame(loop)}catch(e){talk('Не удалось запустить 3D. Проверь интернет и обнови страницу.')}};
+$('#resume').onclick=()=>{$('#punish').style.display='none';paused=false;granny.position.set(-13,0,-13);cool=3;talk('Только не оставляй грязь!')};
+$('#act').onclick=()=>{if(!started||paused)return;let count=10-items.filter(k=>k.visible).length;if(Math.hypot(player.position.x-door.position.x,player.position.z-door.position.z)<2.5){if(count===10){won=true;$('#overlay').style.display='flex';$('#overlay').innerHTML='<div class="panel"><h1>🏆 ПОБЕДА!</h1><p>Ты выбрался!</p><button onclick="location.reload()">Играть ещё</button></div>'}else talk('Нужно ещё '+(10-count)+' ключей!')}else talk('Ищи ключи по всему дому!')};
+const stick=$('#stick'),nub=$('#nub');let active=false;
+stick.addEventListener('pointerdown',e=>{active=true;stick.setPointerCapture(e.pointerId);moveStick(e)});stick.addEventListener('pointermove',e=>{if(active)moveStick(e)});function moveStick(e){let r=stick.getBoundingClientRect(),x=e.clientX-r.left-63,y=e.clientY-r.top-63,len=Math.hypot(x,y),m=Math.min(1,48/(len||1));x*=m;y*=m;nub.style.transform=`translate(${x}px,${y}px)`;move.x=x/48;move.y=-y/48}
+function endStick(){active=false;move={x:0,y:0};nub.style.transform='translate(0,0)'}stick.addEventListener('pointerup',endStick);stick.addEventListener('pointercancel',endStick);
+let look=$('#look'),lookId=null,lastX=0,lastY=0;look.addEventListener('pointerdown',e=>{lookId=e.pointerId;lastX=e.clientX;lastY=e.clientY;look.setPointerCapture(e.pointerId)});look.addEventListener('pointermove',e=>{if(lookId!==e.pointerId||!started||paused)return;let dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;yaw-=dx*.006;pitch=Math.max(-1.1,Math.min(1.1,pitch-dy*.004));camera.rotation.set(pitch,yaw,0)});look.addEventListener('pointerup',()=>lookId=null);look.addEventListener('pointercancel',()=>lookId=null);
+addEventListener('resize',()=>{if(camera&&renderer){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}});
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+})();
+</script></body></html>
